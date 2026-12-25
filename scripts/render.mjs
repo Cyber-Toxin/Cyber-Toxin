@@ -12,7 +12,7 @@ const sample = createScene(rows);
 const output = resolve('activity.gif');
 const dir = mkdtempSync(join(tmpdir(), 'visor-'));
 const fps = 20,
-  origin = 1.65;
+  origin = 4.5;
 const scale = 'scale=864:270:flags=lanczos';
 const input = [
   '-framerate',

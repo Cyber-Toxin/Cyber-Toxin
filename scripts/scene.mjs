@@ -1,9 +1,10 @@
 import { createCanvas, Path2D } from '@napi-rs/canvas';
 import { makeDisplay } from './days.mjs';
+import { createVapour } from './vapour.mjs';
 
 export const width = 960,
   height = 300,
-  seconds = 8;
+  seconds = 12;
 const { PI, sin, cos, min, max, round, floor, pow } = Math,
   tau = PI * 2;
 const clamp = (x, a = 0, b = 1) => max(a, min(b, x));
@@ -31,7 +32,7 @@ const level = (n) => (!n ? 0 : n <= 2 ? 1 : n <= 5 ? 2 : n <= 9 ? 3 : 4);
 
 const sum = (days) => days.reduce((v, day) => v + day.n, 0);
 
-// Draw static geometry once at 2x. Return a sampler for a seamless eight-second loop.
+// Draw static geometry once at 2x and sample a complete breath per loop.
 export function createScene(rows) {
   const { data, dials } = makeDisplay(rows);
   const total = sum(data),
@@ -43,6 +44,8 @@ export function createScene(rows) {
   const R = W * 0.071,
     X = W * 0.087,
     ray = 21 * S;
+  // GitHub places its GIF controls over the upper-right corner of the image.
+  const labelInset = W * 0.163;
   const chartY = ray + 49 * S,
     rowPitch = W * 0.01365;
   const filterY = chartY + 3 * rowPitch + 33 * S;
@@ -211,7 +214,7 @@ export function createScene(rows) {
       C.restore();
     }
 
-    const x = X + R * 0.76,
+    const x = labelInset + 48 * S,
       mid = W / 2,
       lens = 9 * S;
     halo(mid, ray + 6, W * 0.46, 30, '#ff520237');
@@ -345,9 +348,17 @@ export function createScene(rows) {
     line(p, '#ff8624', 1.5);
     direction();
     C.restore();
-    const x = side ? W - X : X;
-    text(monthNames[month], x, 18 * S, 13 * S, '#e7b6ac', 'center', 600);
-    text(sum(arr), x, 40 * S, 25 * S, '#ffbb4a', 'center', 800, '"Liberation Sans",Arial,sans-serif');
+    C.save();
+    if (side) {
+      C.translate(W, 0);
+      C.scale(-1, 1);
+    }
+    shape([X, 50 * S, X, 42 * S, X + 12 * S, 30 * S, labelInset - 34 * S, 30 * S], null, '#813e42', 1.5);
+    disk(labelInset - 34 * S, 30 * S, 2 * S, '#e99051');
+    C.restore();
+    const x = side ? W - labelInset : labelInset;
+    text(monthNames[month], x, 11 * S, 13 * S, '#e7b6ac', 'center', 600);
+    text(sum(arr), x, 31 * S, 23 * S, '#ffbb4a', 'center', 800, '"Liberation Sans",Arial,sans-serif');
   }
   function cell(x, y, w, h, col) {
     C.save();
@@ -442,105 +453,18 @@ export function createScene(rows) {
     }
     return p;
   }
-  // The same crests travel down the slots during exhalation and return during
-  // inhalation. Both filters follow one pressure cycle, with independent eddies.
+  const vapour = createVapour();
   function plume(side, t) {
-    const q = R / 70,
-      exhaust = bedY - filterY,
-      beat = (t * tau) / seconds,
-      phase = beat * 2;
-    const stroke = 0.5 - 0.5 * cos(phase),
-      velocity = sin(phase);
-    const a = side * 2.9,
-      reach = 0.36 + 0.64 * stroke;
+    const phase = (t * tau) / seconds;
+    const stroke = (1 - cos(phase)) * 0.5;
     C.save();
-    if (side) {
-      C.translate(W, 0);
-      C.scale(-1, 1);
-    }
-    C.translate(X, filterY);
-    C.globalAlpha = 0.55 + 0.35 * stroke;
-    halo(0, 5, q * 55, q * 45, '#ff69006a');
-    halo(12 * q, 46 * q, 38 * q, 49 * q, '#f344134a');
+    C.translate(side ? W - X : X, filterY);
+    C.scale(((side ? -1 : 1) * R) / 70, R / 70);
+    C.globalAlpha = 0.46 + 0.42 * stroke;
+    halo(0, 7, 56, 45, '#ff69006a');
+    halo(9, 41, 45, 50, '#f344134a');
     C.globalAlpha = 1;
-    function center(u, j) {
-      const s = clamp(u),
-        rip = sin(s * 10.4 - 8 * stroke + a) + 0.43 * sin(14 * s - 10 * stroke + a * 1.31 + beat);
-      return [
-        q *
-          (16.35 * j * (1 - s * 0.42) +
-            20 * s +
-            85 * pow(s, 3.55) +
-            s * (9.6 * rip + 5 * sin(beat - 3 * s) + 3 * sin(7 * s + j))),
-        mix(q * (-6 - 4.6 * j), exhaust + 25 * q, s) + q * s * 3.1 * sin(8 * s - 6 * stroke + j + a),
-      ];
-    }
-    function stream(j, dx, width, ink) {
-      const l = [],
-        r = [];
-      for (let i = 0; i <= 36; i++) {
-        const u = i / 36,
-          s = u * reach,
-          [x, y] = center(s, j);
-        const k =
-          q *
-          (3.25 + s * 5 + s * s * 14.8) *
-          (1 + 0.23 * sin(15 * s - 13 * stroke + j) * s + 0.08 * sin(21 * s - 18 * stroke + j)) *
-          (1 - 0.98 * pow(u, 5));
-        const bend = s * s * 0.86,
-          off = dx + 0.18 * s * sin(17 * s - 15 * stroke + j);
-        l.push([x + (off - width) * k, y - (off - width) * k * bend]);
-        r.push([x + (off + width) * k, y - (off + width) * k * bend]);
-      }
-      const path = spline(l.concat(r.reverse()));
-      path.closePath();
-      fill(path, ink);
-    }
-    for (let j = 1; j >= -1; j--) {
-      const end = (exhaust + 23 * q) * reach;
-      const main = grad(0, -13 * q, 0, end, [
-        [0, '#ffea5e05'],
-        [0.14, '#ffcd3f99'],
-        [0.27, '#ff811ece'],
-        [0.4, '#ec4429'],
-        [0.59, j === 0 ? '#a82740' : '#8c2343'],
-        [0.78, '#9b2b39cd'],
-        [1, '#bf422600'],
-      ]);
-      stream(j, 0, 1.14, main);
-      stream(
-        j,
-        -0.41,
-        0.27,
-        grad(0, -5, 0, end, [
-          [0, '#ffef8805'],
-          [0.22, '#fff78aa6'],
-          [0.41, '#ffa22b'],
-          [0.67, '#f9583277'],
-          [0.92, '#d33f3500'],
-        ]),
-      );
-      stream(
-        j,
-        0.58,
-        0.23,
-        grad(0, 0, 0, end, [
-          [0, '#ff841200'],
-          [0.27, '#f6552a35'],
-          [0.67, '#5e0e35a6'],
-          [1, '#51112f00'],
-        ]),
-      );
-      for (let i = 0; i < 4; i++) {
-        const s = stroke * 0.87 - 0.19 * i + 0.025 * j;
-        if (s <= 0) continue;
-        const [x, y] = center(s, j),
-          w = q * (2.5 + 7 * s);
-        C.globalAlpha = clamp(s * 12) * clamp((reach - s) * 8) * (0.48 + 0.25 * Math.abs(velocity));
-        halo(x - w * 0.25, y, w * 1.4, w * 2.4, s < 0.42 ? '#ffed80f0' : '#ff922cef');
-      }
-      C.globalAlpha = 1;
-    }
+    vapour(C, side, phase);
     C.restore();
   }
   const swirl = new Path2D(
@@ -599,17 +523,22 @@ export function createScene(rows) {
     C.restore();
     C.restore();
   }
+  // Each layer advances by one repeating pattern in 12 seconds.
+  // Draw off-screen neighbours too, so no puff pops into view at the seam.
   function drift(t, layer) {
     const s = S,
-      ybase = bedY + s * [-1, 27, 64][layer],
-      h = [36, 46, 53][layer] * s;
-    const age = (t * tau) / 8;
+      age = (t * tau) / seconds;
+    const ybase = bedY + s * [-1, 26, 62][layer];
+    const h = [36, 46, 53][layer] * s;
+    const spacing = [49, 64, 75][layer] * s;
+    const repeat = [7, 7, 8][layer];
+    const offset = (t / seconds) * repeat;
+    const travel = spacing * offset;
     const top = [];
     for (let i = 0; i <= 100; i++) {
-      const x = i * 0.01 * W,
-        xx = min(x, W - x),
-        ph = xx / (45 * s) + 0.85 * cos(age * 2);
-      const y = ybase + h * (0.15 * cos(ph + layer) + 0.08 * cos(3 * ph + age) + 0.14 * sin(ph * 2 + 1.17));
+      const x = i * 0.01 * W;
+      const ph = ((x - travel) * tau) / (spacing * repeat);
+      const y = ybase + h * (0.16 * cos(ph + layer) + 0.08 * cos(3 * ph - age) + 0.14 * sin(2 * ph + 1.17));
       top.push([x, y]);
     }
     const path = spline(top);
@@ -628,60 +557,48 @@ export function createScene(rows) {
         [1, main[1]],
       ]),
     );
-    for (let side = 0; side < 2; side++) {
-      C.save();
-      if (side) {
-        C.translate(W, 0);
-        C.scale(-1, 1);
-      }
-      const spread = W * 0.55,
-        qty = [12, 8, 8][layer];
-      const group = Array.from({ length: qty }, (_, i) => ({
-        id: i % 4,
-        u: ((i + 4 * (0.5 - 0.5 * cos(age * 2)) * 0.41) / qty + side * 0.33 + layer * 0.14) % 1,
-      })).sort((a, b) => a.u - b.u);
-      for (const { id: i, u } of group) {
-        const start = i * 1.68 + layer * 3.42 + side * 2.19 + u * 2.18;
-        const x = -s * 51 + (spread + 68 * s) * u;
-        const alpha = clamp((1 - u) * 7) * clamp(u * 11);
-        const wind = age + start,
-          sz = 1 + 0.21 * sin(start * 3.11) + 0.13 * sin(wind * 2);
-        const amp = 0.84 + 0.18 * sin((0.015 * x) / s - age * 2 + layer + side);
-        const w = s * [39, 52, 68][layer] * sz;
-        const height = h * sz * amp * (0.95 + 0.19 * cos(start + 2.6)) * (0.98 + 0.1 * sin(wind));
-        const gap = max(0, 1 - pow((x - X) / (R * 1.85), 2));
-        const y = max(
-          legendY + 24 + height,
-          ybase + s * (sin(wind) * 7 + cos(start) * 7 + sin(2.23 * start + age) * 6),
-          filterY + R + 7 * s + (height + 6 * s) * gap,
-        );
+
+    for (let slot = -5; slot <= Math.ceil(W / spacing) + 5; slot++) {
+      const id = (slot - floor(offset) + 2 * repeat) % repeat;
+      const start = id * 1.68 + layer * 3.42;
+      const x = (slot + offset - floor(offset) + 0.17 * sin(start)) * spacing;
+      const wind = age + start;
+      const sz = 1 + 0.17 * sin(start * 3.11) + 0.1 * sin(2 * wind);
+      const w = s * [42, 54, 68][layer] * sz;
+      const height = h * sz * (0.9 + 0.13 * cos(start + 2.6)) * (0.99 + 0.09 * sin(wind));
+      const distance = min(Math.abs(x - X), Math.abs(x - (W - X)));
+      const gap = max(0, 1 - pow(distance / (R * 1.68), 2));
+      const y = max(
+        legendY + 23 + height,
+        ybase + s * (sin(wind) * 7 + cos(start) * 7 + sin(2.23 * start + age) * 6),
+        filterY + R + 7 * s + (height + 5 * s) * gap,
+      );
+      billow(
+        x,
+        y,
+        w,
+        height,
+        -0.1 + 0.21 * sin(wind),
+        cos(wind),
+        id % 3 === 0 ? -1 : 1,
+        layer,
+        1,
+        !!(id % 2),
+      );
+      if (id % 3 === 0) {
         billow(
-          x,
-          y,
-          w,
-          height,
-          -0.13 + 0.25 * sin(wind),
-          cos(wind),
-          i % 3 === 0 ? -1 : 1,
+          x - w * 0.66,
+          y - height * 0.14,
+          w * 0.58,
+          height * 0.7,
+          0.28 * sin(wind),
+          sin(wind),
+          -1,
           layer,
-          alpha,
-          !!(i % 2),
+          0.93,
+          id % 4 === 0,
         );
-        if (i % 3 === 0)
-          billow(
-            x - w * 0.66,
-            y - height * 0.14,
-            w * 0.58,
-            height * 0.7,
-            0.34 * sin(wind),
-            sin(wind),
-            -1,
-            layer,
-            alpha * 0.93,
-            i % 4 === 0,
-          );
       }
-      C.restore();
     }
   }
   function softLayer(t, index, s) {
@@ -738,8 +655,8 @@ export function createScene(rows) {
     C.fillRect(0, bedY - 17 * s, W, H - bedY + 18 * s);
     for (let i = 0; i < 26; i++) {
       let k = i * 77.39,
-        u = (t / 8 + i * 0.381966) % 1;
-      const x = W * (0.5 + 0.51 * sin(k * 2)) + s * 11 * sin(5 * u + k),
+        u = ((2 * t) / seconds + i * 0.381966) % 1;
+      const x = W * (0.5 + 0.53 * sin(k * 2)) + s * (115 * u - 53 + 7 * sin(5 * u + k)),
         y = H - u * 77 * s;
       const alpha = sin(PI * u) * (0.4 + 0.33 * sin(k + (t * tau) / 4));
       C.globalAlpha = alpha;

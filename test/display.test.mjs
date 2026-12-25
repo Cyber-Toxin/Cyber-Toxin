@@ -58,6 +58,7 @@ test('An interrupted calendar is rejected before rendering', () => {
 });
 
 test('The smoke moves and loops without changing the annual heatmap', () => {
+  assert.equal(seconds, 12);
   const sample = createScene(ending('2027-01-01'));
   const read = (t) => Buffer.from(sample(t).data());
   const a = read(0),
@@ -66,4 +67,23 @@ test('The smoke moves and loops without changing the annual heatmap', () => {
   assert.deepEqual(a, read(seconds));
   const heatmap = (t) => Buffer.from(sample(t).getContext('2d').getImageData(165, 40, 630, 130).data);
   assert.deepEqual(heatmap(0), heatmap(2));
+});
+
+test('Both filters retain a visible mist on the in-breath', () => {
+  const sample = createScene(ending('2027-01-01').map((day) => ({ ...day, count: 0 })));
+  function coverage(t) {
+    const ctx = sample(t).getContext('2d');
+    return [50, 825].map((x) => {
+      const { data } = ctx.getImageData(x, 173, 85, 32);
+      let lit = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 115) lit++;
+      return lit;
+    });
+  }
+  const low = coverage(0);
+  const high = coverage(seconds / 2);
+  for (const side of [0, 1]) {
+    assert.ok(low[side] > 300);
+    assert.ok(high[side] > low[side] * 1.25);
+  }
 });
