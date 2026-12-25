@@ -1,0 +1,86 @@
+name: Profile activity
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - 'calendar.mjs'
+      - 'package*.json'
+      - '.github/workflows/activity.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-activity
+  cancel-in-progress: true
+
+jobs:
+  render:
+    if: github.repository == 'Cyber-Toxin/Cyber-Toxin' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch and validate 365 days of activity
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node calendar.mjs > "$RUNNER_TEMP/calendar.json"
+
+      - name: Install rendering dependencies
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
+          npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Render and validate the calendar
+        env:
+          FFMPEG_PATH: /usr/bin/ffmpeg
+        run: |
+          npm test
+          node scripts/render.mjs "$RUNNER_TEMP/calendar.json"
+          test -s activity.gif && test ! -L activity.gif || exit 1
+          test "$(head -c 6 activity.gif)" = GIF89a
+          ffmpeg -v error -xerror -ignore_loop 1 -i activity.gif -f null -
+
+      - name: Publish one generated snapshot
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          remote=https://github.com/Cyber-Toxin/Cyber-Toxin.git
+          ref=refs/heads/activity
+          bot='github-actions[bot]'
+          email='41898282+github-actions[bot]@users.noreply.github.com'
+          message='Generated profile calendar'
+          blob=$(git hash-object -w --no-filters activity.gif)
+          tree=$(printf '100644 blob %s\tactivity.gif\n' "$blob" | git mktree)
+          old=$(git ls-remote --refs "$remote" "$ref" | cut -f1)
+
+          # Only replace an isolated snapshot produced by this workflow.
+          if [[ -n "$old" ]]; then
+            git fetch --no-tags --depth=1 "$remote" "$ref"
+            [[ $(git rev-parse FETCH_HEAD) == "$old" ]]
+            # Inspect the raw commit, as a shallow log can hide a parent.
+            [[ $(git cat-file commit "$old" | sed -n '2p') == "author $bot <$email> "* ]]
+            [[ $(git show -s --format=%B "$old") == "$message" ]]
+            [[ $(git ls-tree --name-only "$old") == activity.gif ]]
+            if [[ $(git rev-parse "$old^{tree}") == "$tree" ]]; then exit 0; fi
+          fi
+
+          # A root commit avoids retaining every daily GIF in the branch history.
+          commit=$(git -c user.name="$bot" -c user.email="$email" commit-tree "$tree" -m "$message")
+          # Only the push uses credentials. The helper expands the token in
+          # memory on a get request and ignores store/erase requests.
+          git -c credential.helper= -c http.followRedirects=false \
+            -c 'credential.helper=!f() { if [ "$1" = get ]; then printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; fi; }; f' \
+            push --force-with-lease="$ref:$old" "$remote" "$commit:$ref"
